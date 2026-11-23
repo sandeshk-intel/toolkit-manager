@@ -203,3 +203,21 @@ def test_template_defaults_turn_on_headlamp_and_envoy_gateway_upgrade():
     assert defaults["headlamp_enabled"] is True
     assert defaults["envoy_gateway_upgrade"] is True
     assert "llm_services_deploy_models" not in defaults
+
+
+def test_accel_device_plugins_is_a_platform_component_after_the_gpu_plugins():
+    assert _component("accel_device_plugins")["layer"] == "platform"
+    order = resolve_registry("platform", "install")
+    assert order.index("intel_gpu_plugin") < order.index("accel_device_plugins")
+    assert "accel_device_plugins" not in resolve_registry("inference", "teardown")
+
+
+@pytest.mark.parametrize("variables, enabled", [
+    ({}, False),
+    ({"accel_device_plugins_nodes": {"rdma": [], "qat": [], "iaa": []}}, False),
+    ({"accel_device_plugins_nodes": {"rdma": ["gpu-node-1", "pool-node-1"]}}, True),
+    ({"accel_device_plugins_nodes": {"qat": ["pool-node-1"]}, "cluster_distribution": "openshift"}, False),
+])
+def test_accel_device_plugins_enable_rule(variables, enabled):
+    rendered = _jinja().from_string(_component("accel_device_plugins")["enabled"]).render(**variables)
+    assert (rendered == "True") is enabled
