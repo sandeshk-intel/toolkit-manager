@@ -214,8 +214,9 @@ def test_accel_device_plugins_is_a_platform_component_after_the_gpu_plugins():
 
 @pytest.mark.parametrize("variables, enabled", [
     ({}, False),
-    ({"accel_device_plugins_nodes": {"rdma": [], "qat": [], "iaa": []}}, False),
+    ({"accel_device_plugins_nodes": {"rdma": [], "qat": [], "iaa": [], "dsa": []}}, False),
     ({"accel_device_plugins_nodes": {"rdma": ["gpu-node-1", "pool-node-1"]}}, True),
+    ({"accel_device_plugins_nodes": {"dsa": ["gpu-node-1"]}}, True),
     ({"accel_device_plugins_nodes": {"qat": ["pool-node-1"]}, "cluster_distribution": "openshift"}, False),
 ])
 def test_accel_device_plugins_enable_rule(variables, enabled):

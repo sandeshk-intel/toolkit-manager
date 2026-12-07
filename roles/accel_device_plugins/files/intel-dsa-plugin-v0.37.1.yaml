@@ -1,0 +1,163 @@
+# Vendored from intel/intel-device-plugins-for-kubernetes v0.37.1 (deployments/dsa_plugin, with the
+# dsa_initcontainer overlay, rendered; Apache-2.0). Differences from upstream: the accel-device-plugins
+# namespace, only nodes labelled accel-device-plugins/dsa=true, and IAXL's layout (intel-accel-for-llm
+# tools/setup_dsa.sh) instead of upstream's four single-engine queues: per device, one group with all 4 engines
+# and one dedicated user work queue of 128 entries. IAXL submits with MOVDIR64B, which needs a dedicated queue,
+# and batches its GPU<->host copies, so one deep queue per device serves it better than four shallow ones.
+# No read-buffer settings: DSA 2.0 devices (version 0x200) refuse writes to the group's read_buffers_allowed
+# (EINVAL, even of its default), and IAXL's layout leaves them at the device's defaults.
+# The init container reconfigures every DSA device without active clients. Advertised as
+# dsa.intel.com/wq-user-dedicated, one per device; a dedicated queue serves one process, so one per TP rank.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: intel-dsa-config
+  namespace: accel-device-plugins
+data:
+  dsa.conf: |
+    [
+      {
+        "dev": "dsaX",
+        "groups": [
+          {
+            "dev": "groupX.0",
+            "grouped_workqueues": [
+              {
+                "dev": "wqX.0",
+                "type": "user",
+                "mode": "dedicated",
+                "size": 128,
+                "group_id": 0,
+                "priority": 10,
+                "block_on_fault": 1,
+                "max_transfer_size": 2147483648,
+                "driver_name": "user",
+                "name": "dsaX0"
+              }
+            ],
+            "grouped_engines": [
+              { "dev": "engineX.0", "group_id": 0 },
+              { "dev": "engineX.1", "group_id": 0 },
+              { "dev": "engineX.2", "group_id": 0 },
+              { "dev": "engineX.3", "group_id": 0 }
+            ]
+          }
+        ]
+      }
+    ]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  labels:
+    app: intel-dsa-plugin
+  name: intel-dsa-plugin
+  namespace: accel-device-plugins
+spec:
+  selector:
+    matchLabels:
+      app: intel-dsa-plugin
+  template:
+    metadata:
+      labels:
+        app: intel-dsa-plugin
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+        accel-device-plugins/dsa: "true"
+      initContainers:
+      - name: intel-idxd-config-initcontainer
+        image: intel/intel-idxd-config-initcontainer:0.37.1
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        securityContext:
+          privileged: true
+          readOnlyRootFilesystem: true
+          seLinuxOptions:
+            type: container_device_plugin_init_t
+        volumeMounts:
+        - mountPath: /sys/bus/dsa
+          name: sys-bus-dsa
+        - mountPath: /sys/bus/pci
+          name: sys-bus-pci
+        - mountPath: /sys/devices
+          name: sys-devices
+        - mountPath: /idxd-init/conf
+          name: intel-dsa-config-volume
+        - mountPath: /idxd-init/scratch
+          name: scratch
+      containers:
+      - name: intel-dsa-plugin
+        image: intel/intel-dsa-plugin:0.37.1
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        resources:
+          limits:
+            cpu: 100m
+            memory: 65Mi
+          requests:
+            cpu: 50m
+            memory: 25Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          seLinuxOptions:
+            type: container_device_plugin_t
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /dev/dsa
+          name: devfs
+          readOnly: true
+        - mountPath: /dev/char
+          name: chardevs
+          readOnly: true
+        - mountPath: /sys/bus/dsa
+          name: sysfs
+          readOnly: true
+        - mountPath: /var/lib/kubelet/device-plugins
+          name: kubeletsockets
+      volumes:
+      - hostPath:
+          path: /sys/bus/dsa
+        name: sys-bus-dsa
+      - hostPath:
+          path: /sys/bus/pci
+        name: sys-bus-pci
+      - hostPath:
+          path: /sys/devices
+        name: sys-devices
+      - configMap:
+          name: intel-dsa-config
+        name: intel-dsa-config-volume
+      - emptyDir: {}
+        name: scratch
+      - hostPath:
+          path: /dev/dsa
+        name: devfs
+      - hostPath:
+          path: /dev/char
+        name: chardevs
+      - hostPath:
+          path: /sys/bus/dsa
+        name: sysfs
+      - hostPath:
+          path: /var/lib/kubelet/device-plugins
+        name: kubeletsockets
+  updateStrategy:
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    type: RollingUpdate

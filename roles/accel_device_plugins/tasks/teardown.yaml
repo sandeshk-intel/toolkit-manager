@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Removes the plugins and their node labels whatever the lists now say; the kubelet drops the resources once
-# the sockets are gone. QAT VFs and IAA work queues the init containers configured stay until a reboot.
+# the sockets are gone. QAT VFs and IAA and DSA work queues the init containers configured stay until a reboot.
 
 - name: "accel_device_plugins | teardown"
   environment:
